@@ -1,16 +1,17 @@
 package com.itsjaz;
 
-import java.awt.Dimension;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Random;
 import java.util.Set;
-import java.util.Map.Entry;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import com.google.common.collect.ImmutableSet;
 import com.mojang.serialization.Codec;
@@ -31,8 +32,11 @@ import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -90,23 +94,20 @@ public class EventListener {
         }
     }
     private static HashMap<String, XYZLocation> previousTickPlayerLocations = new HashMap<>();
-    private static Map<Character, List<Block>> blocksWithChars = new HashMap();
+    private static Map<Character, List<Block>> blocksWithChars = new HashMap<>();
+    private static final BlockState airState = Blocks.AIR.defaultBlockState();
 
     @SubscribeEvent
     public static void onServerStarting(ServerStartingEvent event) {
-        Main.LOGGER.info("HELLO from server starting");
-
         if (!randomChunksBlocksGenerated) {
             randomChunksBlocksGenerated = true;
 
             // Get all blocks for randomization
-            List<BlockState> allPossibleBlocks = BuiltInRegistries.BLOCK.stream().filter((Block block) -> {
+            allPossibleBlockStates = BuiltInRegistries.BLOCK.stream().filter((Block block) -> {
                 BlockState state = block.defaultBlockState();
                 return !(state.isAir() || state.hasProperty(BlockStateProperties.BED_PART) || state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF) || block instanceof BaseCoralWallFanBlock || state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty() ||
-                state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) < 0.0f || block instanceof CarpetBlock || block instanceof FallingBlock || block instanceof PressurePlateBlock);
-            }).filter(block -> !allPossibleBlockStatesBlacklist.contains(block)).map((block -> block.defaultBlockState())).toList();
-            
-            allPossibleBlockStates = ImmutableSet.copyOf(allPossibleBlocks);
+                state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) < 0.0f || block instanceof CarpetBlock || block instanceof FallingBlock || block instanceof PressurePlateBlock || allPossibleBlockStatesBlacklist.contains(block));
+            }).map((block -> block.defaultBlockState())).collect(ImmutableSet.toImmutableSet());
 
             // Also generate blocks with chars
             for (int a = 0; a < 26; a++) {
@@ -116,13 +117,10 @@ public class EventListener {
         }
 
         RecipeManager recipeManager = event.getServer().getRecipeManager();
-        List<RecipeHolder<?>> newRecipes = new ArrayList<>();
-        for (RecipeHolder<CraftingRecipe> holder : recipeManager.recipeMap().byType(RecipeType.CRAFTING)) newRecipes.add(new RecipeHolder<CraftingRecipe>(holder.id(), new RecipeWrapper(holder.value())));
-        RecipeMap newRecipeMap = RecipeMap.createClient(newRecipes);
         try {
             Field recipesField = RecipeManager.class.getDeclaredField("recipes");
             recipesField.setAccessible(true);
-            recipesField.set(recipeManager, newRecipeMap);
+            recipesField.set(recipeManager, RecipeMap.createClient(recipeManager.recipeMap().byType(RecipeType.CRAFTING).stream().<RecipeHolder<?>>map((RecipeHolder<CraftingRecipe> holder) -> new RecipeHolder<CraftingRecipe>(holder.id(), new RecipeWrapper(holder.value()))).toList()));
             recipeManager.finalizeRecipeLoading(event.getServer().getWorldData().enabledFeatures());
         } catch (NoSuchFieldException | IllegalAccessException | IllegalArgumentException ex) {
             ex.printStackTrace();
@@ -133,11 +131,12 @@ public class EventListener {
     @SubscribeEvent 
     public static void onPlayerCraft(PlayerEvent.ItemCraftedEvent event) {
         if (Config.SINGLE_CRAFTING_RECIPES.isTrue() && event.getEntity() instanceof ServerPlayer player) {
-            List<String> usedRecipes = new ArrayList<>(player.getData(PLAYER_USED_RECIPES));
+            List<String> usedRecipes = List.copyOf(player.getData(PLAYER_USED_RECIPES));
             usedRecipes.add(BuiltInRegistries.ITEM.getKey(event.getCrafting().getItem()).toString());
             player.setData(PLAYER_USED_RECIPES, usedRecipes);
         }
     }
+    // Debug function
     // private static <T> String list2String(List<T> i, Function<T, String> stringify) {
     //     String o = "";
     //     for (T a : i) o += stringify.apply(a) + ", ";
@@ -153,10 +152,10 @@ public class EventListener {
             ChunkPos chunk = event.getNewPos().chunk();
             ServerLevel level = player.level();
             ChunkAccess chunkAccess = level.getChunk(chunk.x(), chunk.z());
-            if (Boolean.TRUE.equals(chunkAccess.getExistingDataOrNull(RANDOM_CHUNKS_DATA))) return;
-            chunkAccess.setData(RANDOM_CHUNKS_DATA, true);
-
-            setChunk(chunk, getRandomBlock(), level);
+            if (!Boolean.TRUE.equals(chunkAccess.getExistingDataOrNull(RANDOM_CHUNKS_DATA))) {
+                chunkAccess.setData(RANDOM_CHUNKS_DATA, true);
+                setChunk(chunk, (BlockState) allPossibleBlockStates.toArray()[random.nextInt(allPossibleBlockStates.size())], level);
+            }
         }
     }
 
@@ -176,12 +175,6 @@ public class EventListener {
         }
     }
 
-    public static BlockState getRandomBlock() {
-        return (BlockState) allPossibleBlockStates.toArray()[random.nextInt(allPossibleBlockStates.size())];
-    }
-    public static char getRandomLetter(boolean uppercase) {
-        return (char) ((uppercase ? 'A' : 'a') + random.nextInt(26));
-    }
     private static <T> T getRandom(List<T> list) {
         if (list.isEmpty()) throw new IllegalArgumentException("A list has to have more than one element to be able to have a random value selected from it.");
         return list.get(random.nextInt(0, list.size()));
@@ -223,7 +216,7 @@ public class EventListener {
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         previousTickPlayerLocations = new HashMap<String, XYZLocation>();
-        for (ServerPlayer p : server.getPlayerList().getPlayers()) previousTickPlayerLocations.put(p.getName().getString(), new XYZLocation(p));
+        forAllPlayers(server, p -> previousTickPlayerLocations.put(p.getName().getString(), new XYZLocation(p)));
 
         // Check tick for whether or not its been 2 minutes
         if (Config.STEP_ON_A_LETTER.isTrue()) {
@@ -233,85 +226,69 @@ public class EventListener {
         if (stepOnALetterTimer) {
             int current = 15 - ((serverTick - 2400) / 20);
             if (current > 10) {
-                if ((serverTick - 2400) % 5 == 0) {
-                    stepOnALetterLetter = getRandomLetter(true);
+                if (serverTick % 5 == 0) {
+                    stepOnALetterLetter = (char) ('A' + random.nextInt(26));
                     sendServerWideTitle(server, 1, 3, 1, Component.literal(String.valueOf(stepOnALetterLetter)), Component.literal("Spinning...").withColor(TextColor.GRAY));
                 }
             } else if (current > 0) {
                 sendServerWideTitle(server, 0, 15, 5, Component.literal(String.valueOf(stepOnALetterLetter)), Component.literal("Gone in " + Integer.toString(current) + "s").withColor(TextColor.GOLD));
+                forAllPlayers(server, p -> p.level().playSound(null, p.getOnPos(), SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.3F, 1.5F));
             } else if (serverTick == 2700) {
                 stepOnALetterChunks.clear();
-                Set<DimensionSafeChunkPos> chunks2Delete = new HashSet<>();
-                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-                    ChunkPos playerChunk = ChunkPos.containing(p.getOnPos());
-                    for (int z = playerChunk.z() - 2; z <= playerChunk.z() + 2; z++) for (int x = playerChunk.x() - 2; x <= playerChunk.x() + 2; x++) chunks2Delete.add(new DimensionSafeChunkPos(p.level().dimension(), new ChunkPos(x, z)));
-                    sendTitle(p, 5, 10, 30, Component.literal("Gone!"), Component.empty());
-                }
-                for (DimensionSafeChunkPos chunk : chunks2Delete) {
+                List<Block> okBlocks = blocksWithChars.get(stepOnALetterLetter);
+                MutableBlockPos blockPos = new MutableBlockPos();
+                for (DimensionSafeChunkPos chunk : server.getPlayerList().getPlayers().stream().<DimensionSafeChunkPos>mapMulti((p, a) -> {
+                    ChunkPos b = ChunkPos.containing(p.getOnPos());
+                    int cz = b.z(), cx = b.x();
+                    for (int x = cx - 2; x <= cx + 2; x++) for (int z = cz - 2; z <= cz + 2; z++) a.accept(new DimensionSafeChunkPos(p.level().dimension(), new ChunkPos(x, z)));
+                }).collect(Collectors.toSet())) {
                     ServerLevel level = server.getLevel(chunk.dimension());
-                    ChunkAccess chunkAccess = level.getChunk(chunk.chunkPos().x(), chunk.chunkPos().z());
-                    List<PalettedContainer<BlockState>> toStore = new ArrayList<>();
-                    for (LevelChunkSection section : chunkAccess.getSections()) toStore.add(section.getStates().copy());
-                    List<CompoundTag> entities = new ArrayList<>();
-                    LevelChunk levelChunk = level.getChunkSource().getChunk(chunk.chunkPos().x(), chunk.chunkPos().z(), false);
-                    for (BlockEntity blockEntity : levelChunk.getBlockEntities().values()) entities.add(blockEntity.saveWithFullMetadata(level.registryAccess()));
-                    stepOnALetterChunks.put(chunk, new SavedChunk(toStore, entities));
+                    ChunkPos chunkPos = chunk.chunkPos();
+                    ServerChunkCache chunkSource = level.getChunkSource();
+                    LevelChunk levelChunk = chunkSource.getChunk(chunkPos.x(), chunkPos.z(), false);
+                    stepOnALetterChunks.put(chunk, new SavedChunk(List.of(levelChunk.getSections()).stream().map(s -> s.getStates().copy()).toList(), levelChunk.getBlockEntities().values().stream().map(b -> b.saveWithFullMetadata(level.registryAccess())).toList()));
 
-                    BlockState airState = Blocks.AIR.defaultBlockState();
-                    MutableBlockPos blockPos = new MutableBlockPos();
-                    for (int i = 0; i < chunkAccess.getSectionsCount(); i++) {
-                        LevelChunkSection section = chunkAccess.getSection(i);
-                        for (int x = 0; x < 16; x++) {
-                            for (int y = 0; y < 16; y++) {
-                                for (int z = 0; z < 16; z++) {
-                                    BlockState currentBlockState = section.getBlockState(x, y, z);
-                                    if (blocksWithChars.get(stepOnALetterLetter).contains(currentBlockState.getBlock())) {
-                                        if (currentBlockState.hasBlockEntity()) {
-                                            blockPos.set(chunk.chunkPos().getBlockX(x), (chunkAccess.getSectionYFromSectionIndex(y) * 16) + y, chunk.chunkPos().getBlockZ(z));
-                                            chunkAccess.removeBlockEntity(blockPos);
-                                        }
-                                        section.setBlockState(x, y, z, airState, false);
-                                    }
+                    for (int i = 0; i < levelChunk.getSectionsCount(); i++) {
+                        LevelChunkSection section = levelChunk.getSection(i);
+                        forSection((x, y, z) -> {
+                            BlockState currentBlockState = section.getBlockState(x, y, z);
+                            if (okBlocks.contains(currentBlockState.getBlock())) {
+                                if (currentBlockState.hasBlockEntity()) {
+                                    blockPos.set(chunkPos.getBlockX(x), (levelChunk.getSectionYFromSectionIndex(y) * 16) + y, chunkPos.getBlockZ(z));
+                                    levelChunk.removeBlockEntity(blockPos);
                                 }
+                                section.setBlockState(x, y, z, airState, false);
                             }
-                        }
+                        });
                     }
 
                     levelChunk.markUnsaved();
-
-                    for (ServerPlayer p : level.getChunkSource().chunkMap.getPlayers(chunk.chunkPos(), false)) p.connection.send(new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
+                    sendChunkUpdateToClient(chunkSource, chunkPos, levelChunk, level);
                 }
-            } else if (current > -20) {
-
-            } else {
+                forAllPlayers(server, p -> sendTitle(p, 5, 10, 30, Component.literal("Gone!"), Component.empty()));
+            } else if (current <= -20) {
                 for (Entry<DimensionSafeChunkPos, SavedChunk> chunks : stepOnALetterChunks.entrySet()) {
                     DimensionSafeChunkPos dimensionSafeChunkPos = chunks.getKey();
                     ServerLevel level = server.getLevel(dimensionSafeChunkPos.dimension());
                     ChunkPos chunkPos = dimensionSafeChunkPos.chunkPos();
                     SavedChunk savedChunk = chunks.getValue();
                     List<PalettedContainer<BlockState>> palettedContainerChunks = savedChunk.chunks();
-                    ChunkAccess chunkAccess = level.getChunk(chunkPos.x(), chunkPos.z());
-                    LevelChunk levelChunk = level.getChunkSource().getChunk(chunkPos.x(), chunkPos.z(), false);
+                    ServerChunkCache chunkSource = level.getChunkSource();
+                    LevelChunk levelChunk = chunkSource.getChunk(chunkPos.x(), chunkPos.z(), false);
 
-                    LevelChunkSection[] sections = chunkAccess.getSections();
+                    LevelChunkSection[] sections = levelChunk.getSections();
                     for (int i = 0; i < sections.length; i++) {
                         LevelChunkSection section = sections[i];
                         PalettedContainer<BlockState> palettedContainer = palettedContainerChunks.get(i);
-                        for (int x = 0; x < 16; x++) {
-                            for (int y = 0; y < 16; y++) {
-                                for (int z = 0; z < 16; z++) {
-                                    section.setBlockState(x, y, z, palettedContainer.get(x, y, z));
-                                }
-                            }
-                        }
+                        forSection((x, y, z) -> section.setBlockState(x, y, z, palettedContainer.get(x, y, z)));
                     }
 
                     for (CompoundTag tag : savedChunk.blockEntities()) {
                         BlockPos pos = BlockEntity.getPosFromTag(chunkPos, tag);
-                        levelChunk.addAndRegisterBlockEntity(BlockEntity.loadStatic(pos, chunkAccess.getBlockState(pos), tag, level.registryAccess()));
+                        levelChunk.addAndRegisterBlockEntity(BlockEntity.loadStatic(pos, levelChunk.getBlockState(pos), tag, level.registryAccess()));
                     }
 
-                    for (ServerPlayer p : level.getChunkSource().chunkMap.getPlayers(chunkPos, false)) p.connection.send(new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
+                    sendChunkUpdateToClient(chunkSource, chunkPos, levelChunk, level);
                 }
 
                 stepOnALetterTimer = false;
@@ -323,6 +300,9 @@ public class EventListener {
         String[] parts = block.split(" ");
         for (String part : parts) if (part.charAt(0) == letter) return true;
         return false;
+    }
+    private static void sendChunkUpdateToClient(ServerChunkCache chunkSource, ChunkPos chunkPos, LevelChunk levelChunk, ServerLevel level) {
+        for (ServerPlayer p : chunkSource.chunkMap.getPlayers(chunkPos, false)) p.connection.send(new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
     }
 
     @SubscribeEvent 
@@ -357,7 +337,17 @@ public class EventListener {
         sendTitle(player, 10, 70, 20, winText.getSecondary() == null ? Component.empty() : Component.literal(winText.getSecondary()).withColor(TextColor.DARK_GREEN), Component.literal(winText.getText()).withColor(TextColor.GREEN));
     }
     private static void sendServerWideTitle(MinecraftServer server, int fadeIn, int stay, int fadeOut, Component title, Component subtitle) {
-        for (ServerPlayer p : server.getPlayerList().getPlayers()) sendTitle(p, fadeIn, stay, fadeOut, title, subtitle);
+        forAllPlayers(server, p -> sendTitle(p, fadeIn, stay, fadeOut, title, subtitle));
+    }
+    private static void forAllPlayers(MinecraftServer server, Consumer<ServerPlayer> task) {
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) task.accept(p);
+    }
+    @FunctionalInterface 
+    private interface TriConsumer<A, B, C> {
+        void accept(A a, B b, C c);
+    }
+    private static void forSection(TriConsumer<Integer, Integer, Integer> consumer) {
+        for (int x = 0; x < 16; x++) for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) consumer.accept(x, y, z);
     }
     private static void sendTitle(ServerPlayer player, int fadeIn, int stay, int fadeOut, Component title, Component subtitle) {
         player.connection.send(new ClientboundSetTitlesAnimationPacket(fadeIn, stay, fadeOut));

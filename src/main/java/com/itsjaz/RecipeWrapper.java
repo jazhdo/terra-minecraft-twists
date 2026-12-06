@@ -1,6 +1,5 @@
 package com.itsjaz;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.core.NonNullList;
@@ -38,7 +37,7 @@ public class RecipeWrapper implements CraftingRecipe {
         if (Config.SINGLE_CRAFTING_RECIPES.isFalse()) return true;
 
         /*
-        TODO:
+        TODO (Not really going to be done by the ship for week 7):
 
         - Somehow give crafting tables player references or something or somehow just have a better system for filtering for the right player.
         - Fix known duplication glitch that whenever something is crafted, the items in the crafting area somehow increase and yet still return the crafted item
