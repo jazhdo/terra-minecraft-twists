@@ -2,6 +2,7 @@ package com.itsjaz;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,6 +20,7 @@ import com.mojang.serialization.Codec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -41,7 +43,9 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeInput;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeMap;
 import net.minecraft.world.item.crafting.RecipeType;
@@ -65,6 +69,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.attachment.AttachmentType;
+import net.neoforged.neoforge.common.ModConfigSpec.ConfigValue;
 import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -81,7 +86,7 @@ public class EventListener {
     private static final Supplier<AttachmentType<Boolean>> RANDOM_CHUNKS_DATA = ATTACHMENT_TYPES.register("random_chunks_data", () -> AttachmentType.builder(() -> false).serialize(Codec.BOOL.fieldOf("random_chunks_data")).copyOnDeath().build());
     public  static final Supplier<AttachmentType<List<String>>> PLAYER_USED_RECIPES = ATTACHMENT_TYPES.register(
         "player_used_recipes",
-        () -> AttachmentType.builder(() -> (List<String>) new ArrayList<String>()).serialize(Codec.list(Codec.STRING).fieldOf("player_used_recipes")).sync(ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list())).build()
+        () -> AttachmentType.builder(() -> (List<String>) new ArrayList<String>()).serialize(Codec.list(Codec.STRING).fieldOf("player_used_recipes")).sync(ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list())).copyOnDeath().build()
     );
     private static boolean randomChunksBlocksGenerated = false;
     private static ImmutableSet<BlockState> allPossibleBlockStates;
@@ -94,7 +99,7 @@ public class EventListener {
         }
     }
     private static HashMap<String, XYZLocation> previousTickPlayerLocations = new HashMap<>();
-    private static Map<Character, List<Block>> blocksWithChars = new HashMap<>();
+    private static Map<Character, Set<Block>> blocksWithChars = new HashMap<>();
     private static final BlockState airState = Blocks.AIR.defaultBlockState();
 
     @SubscribeEvent
@@ -110,9 +115,15 @@ public class EventListener {
             }).map((block -> block.defaultBlockState())).collect(ImmutableSet.toImmutableSet());
 
             // Also generate blocks with chars
-            for (int a = 0; a < 26; a++) {
-                char b = (char) ('A' + a);
-                blocksWithChars.put(b, BuiltInRegistries.BLOCK.stream().filter(block -> blockNameContainsStartingLetter(block.getName().getString(), b)).toList());
+            for (Block block : BuiltInRegistries.BLOCK) {
+                for (String part : block.getName().getString().split(" ")) {
+                    if (part.length() < 1) continue;
+                    char l = part.charAt(0);
+                    Set<Block> a = blocksWithChars.get(l);
+                    if (a == null) a = new HashSet<>();
+                    a.add(block);
+                    blocksWithChars.put(l, a);
+                }
             }
         }
 
@@ -120,7 +131,7 @@ public class EventListener {
         try {
             Field recipesField = RecipeManager.class.getDeclaredField("recipes");
             recipesField.setAccessible(true);
-            recipesField.set(recipeManager, RecipeMap.createClient(recipeManager.recipeMap().byType(RecipeType.CRAFTING).stream().<RecipeHolder<?>>map((RecipeHolder<CraftingRecipe> holder) -> new RecipeHolder<CraftingRecipe>(holder.id(), new RecipeWrapper(holder.value()))).toList()));
+            recipesField.set(recipeManager, RecipeMap.createClient(recipeManager.recipeMap().values().stream().<RecipeHolder<?>>map(a -> a.value() instanceof CraftingRecipe b ? new RecipeHolder<CraftingRecipe>(a.id(), new RecipeWrapper(b)) : a).toList()));
             recipeManager.finalizeRecipeLoading(event.getServer().getWorldData().enabledFeatures());
         } catch (NoSuchFieldException | IllegalAccessException | IllegalArgumentException ex) {
             ex.printStackTrace();
@@ -206,12 +217,39 @@ public class EventListener {
         }
     }
 
-    private static int serverTick = 0;
-    private static boolean stepOnALetterTimer;
-    private static char stepOnALetterLetter;
+    private static int SOALTick = 0;
+    private static char SOALLetter;
     private record DimensionSafeChunkPos(ResourceKey<Level> dimension, ChunkPos chunkPos) {}
     private record SavedChunk(List<PalettedContainer<BlockState>> chunks, List<CompoundTag> blockEntities) {}
-    private static Map<DimensionSafeChunkPos, SavedChunk> stepOnALetterChunks = new HashMap<>();
+    private static Map<DimensionSafeChunkPos, SavedChunk> SOALChunks = new HashMap<>();
+    private enum SOALStage {
+        WAITING(Config.STEP_ON_A_LETTER_WAIT),
+        SPINNING(10),
+        COUNTDOWN(Config.STEP_ON_A_LETTER_COUNTDOWN),
+        REMOVED(Config.STEP_ON_A_LETTER_REMOVE_LENGTH);
+
+        private boolean which;
+        private int seconds;
+        private ConfigValue<Integer> configValue;
+
+        SOALStage(int seconds) {
+            this.which = true;
+            this.seconds = seconds;
+        }
+        SOALStage(ConfigValue<Integer> configValue) {
+            this.which = false;
+            this.configValue = configValue;
+        }
+
+        public Integer getTime() {
+            return which ? seconds : configValue.get();
+        }
+        public SOALStage next() {
+            return values()[(ordinal() + 1) % values().length];
+        }
+    }
+    private static boolean SOALActive = false;
+    private static SOALStage SOALCurrentStage = SOALStage.WAITING;
     @SubscribeEvent 
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
@@ -220,86 +258,105 @@ public class EventListener {
 
         // Check tick for whether or not its been 2 minutes
         if (Config.STEP_ON_A_LETTER.isTrue()) {
-            serverTick++;
-            if (serverTick == 2400) stepOnALetterTimer = true;
-        }
-        if (stepOnALetterTimer) {
-            int current = 15 - ((serverTick - 2400) / 20);
-            if (current > 10) {
-                if (serverTick % 5 == 0) {
-                    stepOnALetterLetter = (char) ('A' + random.nextInt(26));
-                    sendServerWideTitle(server, 1, 3, 1, Component.literal(String.valueOf(stepOnALetterLetter)), Component.literal("Spinning...").withColor(TextColor.GRAY));
-                }
-            } else if (current > 0) {
-                sendServerWideTitle(server, 0, 15, 5, Component.literal(String.valueOf(stepOnALetterLetter)), Component.literal("Gone in " + Integer.toString(current) + "s").withColor(TextColor.GOLD));
-                forAllPlayers(server, p -> p.level().playSound(null, p.getOnPos(), SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.3F, 1.5F));
-            } else if (serverTick == 2700) {
-                stepOnALetterChunks.clear();
-                List<Block> okBlocks = blocksWithChars.get(stepOnALetterLetter);
-                MutableBlockPos blockPos = new MutableBlockPos();
-                for (DimensionSafeChunkPos chunk : server.getPlayerList().getPlayers().stream().<DimensionSafeChunkPos>mapMulti((p, a) -> {
-                    ChunkPos b = ChunkPos.containing(p.getOnPos());
-                    int cz = b.z(), cx = b.x();
-                    for (int x = cx - 2; x <= cx + 2; x++) for (int z = cz - 2; z <= cz + 2; z++) a.accept(new DimensionSafeChunkPos(p.level().dimension(), new ChunkPos(x, z)));
-                }).collect(Collectors.toSet())) {
-                    ServerLevel level = server.getLevel(chunk.dimension());
-                    ChunkPos chunkPos = chunk.chunkPos();
-                    ServerChunkCache chunkSource = level.getChunkSource();
-                    LevelChunk levelChunk = chunkSource.getChunk(chunkPos.x(), chunkPos.z(), false);
-                    stepOnALetterChunks.put(chunk, new SavedChunk(List.of(levelChunk.getSections()).stream().map(s -> s.getStates().copy()).toList(), levelChunk.getBlockEntities().values().stream().map(b -> b.saveWithFullMetadata(level.registryAccess())).toList()));
+            if (!SOALActive) SOALActive = true;
+            SOALTick++;
+            int second = SOALTick / 20;
+            boolean onSecond = SOALTick % 20 == 0;
+            if (onSecond) {
+                if (second == SOALCurrentStage.getTime()) {
+                    second = 0;
+                    SOALTick = 0;
+                    switch (SOALCurrentStage) {
+                        case COUNTDOWN -> {
+                            Set<Block> okBlocks = blocksWithChars.get(SOALLetter);
+                            MutableBlockPos blockPos = new MutableBlockPos();
+                            for (DimensionSafeChunkPos chunk : server.getPlayerList().getPlayers().stream().<DimensionSafeChunkPos>mapMulti((p, a) -> {
+                                ChunkPos b = ChunkPos.containing(p.getOnPos());
+                                int cz = b.z(), cx = b.x();
+                                for (int x = cx - 2; x <= cx + 2; x++) for (int z = cz - 2; z <= cz + 2; z++) a.accept(new DimensionSafeChunkPos(p.level().dimension(), new ChunkPos(x, z)));
+                            }).collect(Collectors.toSet())) {
+                                ServerLevel level = server.getLevel(chunk.dimension());
+                                ChunkPos chunkPos = chunk.chunkPos();
+                                ServerChunkCache chunkSource = level.getChunkSource();
+                                LevelChunk levelChunk = chunkSource.getChunk(chunkPos.x(), chunkPos.z(), false);
+                                if (levelChunk == null) continue;
+                                SOALChunks.put(chunk, new SavedChunk(List.of(levelChunk.getSections()).stream().map(s -> s.getStates().copy()).toList(), levelChunk.getBlockEntities().values().stream().map(b -> b.saveWithFullMetadata(level.registryAccess())).toList()));
 
-                    for (int i = 0; i < levelChunk.getSectionsCount(); i++) {
-                        LevelChunkSection section = levelChunk.getSection(i);
-                        forSection((x, y, z) -> {
-                            BlockState currentBlockState = section.getBlockState(x, y, z);
-                            if (okBlocks.contains(currentBlockState.getBlock())) {
-                                if (currentBlockState.hasBlockEntity()) {
-                                    blockPos.set(chunkPos.getBlockX(x), (levelChunk.getSectionYFromSectionIndex(y) * 16) + y, chunkPos.getBlockZ(z));
-                                    levelChunk.removeBlockEntity(blockPos);
+                                for (int i = 0; i < levelChunk.getSectionsCount(); i++) {
+                                    int worldY = SectionPos.sectionToBlockCoord(levelChunk.getSectionYFromSectionIndex(i));
+                                    LevelChunkSection section = levelChunk.getSection(i);
+                                    forSection((x, y, z) -> {
+                                        BlockState currentBlockState = section.getBlockState(x, y, z);
+                                        if (!okBlocks.contains(currentBlockState.getBlock())) {
+                                            blockPos.set(chunkPos.getBlockX(x), worldY + y, chunkPos.getBlockZ(z));
+                                            if (currentBlockState.hasBlockEntity()) levelChunk.removeBlockEntity(blockPos);
+                                            level.setBlock(blockPos, airState, Block.UPDATE_CLIENTS);
+                                        }
+                                    });
                                 }
-                                section.setBlockState(x, y, z, airState, false);
+
+                                levelChunk.markUnsaved();
+                                sendChunkUpdateToClient(chunkSource, chunkPos, levelChunk, level);
                             }
-                        });
-                    }
+                            forAllPlayers(server, p -> sendTitle(p, 5, 10, 30, Component.literal("Gone!"), Component.empty()));
+                        }
+                        case REMOVED -> {
+                            for (Entry<DimensionSafeChunkPos, SavedChunk> chunks : SOALChunks.entrySet()) {
+                                DimensionSafeChunkPos dimensionSafeChunkPos = chunks.getKey();
+                                ServerLevel level = server.getLevel(dimensionSafeChunkPos.dimension());
+                                ChunkPos chunkPos = dimensionSafeChunkPos.chunkPos();
+                                SavedChunk savedChunk = chunks.getValue();
+                                List<PalettedContainer<BlockState>> palettedContainerChunks = savedChunk.chunks();
+                                ServerChunkCache chunkSource = level.getChunkSource();
+                                LevelChunk levelChunk = chunkSource.getChunk(chunkPos.x(), chunkPos.z(), true);
 
-                    levelChunk.markUnsaved();
-                    sendChunkUpdateToClient(chunkSource, chunkPos, levelChunk, level);
+                                LevelChunkSection[] sections = levelChunk.getSections();
+                                for (int i = 0; i < sections.length; i++) {
+                                    // LevelChunkSection section = sections[i];
+                                    PalettedContainer<BlockState> palettedContainer = palettedContainerChunks.get(i);
+                                    int bx = chunkPos.getMinBlockX(), by = SectionPos.sectionToBlockCoord(levelChunk.getSectionYFromSectionIndex(i)), bz = chunkPos.getMinBlockZ();
+                                    MutableBlockPos blockPos = new MutableBlockPos();
+                                    forSection((Integer x, Integer y, Integer z) -> {
+                                        blockPos.set(bx + x, by + y, bz + z);
+                                        level.setBlock(blockPos, palettedContainer.get(x, y, z), Block.UPDATE_CLIENTS);
+                                    });
+                                }
+
+                                for (CompoundTag tag : savedChunk.blockEntities()) {
+                                    BlockPos pos = BlockEntity.getPosFromTag(chunkPos, tag);
+                                    levelChunk.addAndRegisterBlockEntity(BlockEntity.loadStatic(pos, levelChunk.getBlockState(pos), tag, level.registryAccess()));
+                                }
+
+                                sendChunkUpdateToClient(chunkSource, chunkPos, levelChunk, level);
+                                levelChunk.markUnsaved();
+                            }
+                            SOALChunks.clear();
+                        }
+                        default -> {}
+                    }
+                    SOALCurrentStage = SOALCurrentStage.next();
                 }
-                forAllPlayers(server, p -> sendTitle(p, 5, 10, 30, Component.literal("Gone!"), Component.empty()));
-            } else if (current <= -20) {
-                for (Entry<DimensionSafeChunkPos, SavedChunk> chunks : stepOnALetterChunks.entrySet()) {
-                    DimensionSafeChunkPos dimensionSafeChunkPos = chunks.getKey();
-                    ServerLevel level = server.getLevel(dimensionSafeChunkPos.dimension());
-                    ChunkPos chunkPos = dimensionSafeChunkPos.chunkPos();
-                    SavedChunk savedChunk = chunks.getValue();
-                    List<PalettedContainer<BlockState>> palettedContainerChunks = savedChunk.chunks();
-                    ServerChunkCache chunkSource = level.getChunkSource();
-                    LevelChunk levelChunk = chunkSource.getChunk(chunkPos.x(), chunkPos.z(), false);
-
-                    LevelChunkSection[] sections = levelChunk.getSections();
-                    for (int i = 0; i < sections.length; i++) {
-                        LevelChunkSection section = sections[i];
-                        PalettedContainer<BlockState> palettedContainer = palettedContainerChunks.get(i);
-                        forSection((x, y, z) -> section.setBlockState(x, y, z, palettedContainer.get(x, y, z)));
-                    }
-
-                    for (CompoundTag tag : savedChunk.blockEntities()) {
-                        BlockPos pos = BlockEntity.getPosFromTag(chunkPos, tag);
-                        levelChunk.addAndRegisterBlockEntity(BlockEntity.loadStatic(pos, levelChunk.getBlockState(pos), tag, level.registryAccess()));
-                    }
-
-                    sendChunkUpdateToClient(chunkSource, chunkPos, levelChunk, level);
-                }
-
-                stepOnALetterTimer = false;
-                serverTick = 0;
             }
+            switch (SOALCurrentStage) {
+                case SPINNING -> {
+                    if (SOALTick % 5 == 0) {
+                        SOALLetter = new ArrayList<>(blocksWithChars.keySet()).get(random.nextInt(blocksWithChars.size()));
+                        sendServerWideTitle(server, 0, 5, 0, Component.literal(String.valueOf(SOALLetter)), Component.literal("Spinning...").withColor(TextColor.GRAY));
+                    }
+                }
+                case COUNTDOWN -> {
+                    if (onSecond) {
+                        sendServerWideTitle(server, 0, 15, 5, Component.literal(String.valueOf(SOALLetter)), Component.literal("Gone in " + Integer.toString(SOALCurrentStage.getTime() - second) + "s").withColor(TextColor.GOLD));
+                        forAllPlayers(server, p -> p.level().playSound(null, p.getOnPos(), SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.3F, 1.5F));
+                    }
+                }
+                default -> {}
+            }
+        } else if (SOALActive) {
+            SOALActive = false;
+            SOALTick = 0;
+            SOALCurrentStage = SOALStage.WAITING;
         }
-    }
-    private static boolean blockNameContainsStartingLetter(String block, char letter) {
-        String[] parts = block.split(" ");
-        for (String part : parts) if (part.charAt(0) == letter) return true;
-        return false;
     }
     private static void sendChunkUpdateToClient(ServerChunkCache chunkSource, ChunkPos chunkPos, LevelChunk levelChunk, ServerLevel level) {
         for (ServerPlayer p : chunkSource.chunkMap.getPlayers(chunkPos, false)) p.connection.send(new ClientboundLevelChunkWithLightPacket(levelChunk, level.getLightEngine(), null, null));
@@ -334,7 +391,7 @@ public class EventListener {
     public static void reachedGoal(ServerPlayer player) {
         Main.LOGGER.info("Player {} has completed the challenge.", player.getName().getString());
         Config.WinText winText = Config.WIN_TEXT.get();
-        sendTitle(player, 10, 70, 20, winText.getSecondary() == null ? Component.empty() : Component.literal(winText.getSecondary()).withColor(TextColor.DARK_GREEN), Component.literal(winText.getText()).withColor(TextColor.GREEN));
+        sendTitle(player, 10, 70, 20, Component.literal(winText.getText()).withColor(TextColor.GREEN), winText.getSecondary() == null ? Component.empty() : Component.literal(winText.getSecondary()).withColor(TextColor.DARK_GREEN));
     }
     private static void sendServerWideTitle(MinecraftServer server, int fadeIn, int stay, int fadeOut, Component title, Component subtitle) {
         forAllPlayers(server, p -> sendTitle(p, fadeIn, stay, fadeOut, title, subtitle));

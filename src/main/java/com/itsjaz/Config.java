@@ -41,9 +41,18 @@ public class Config {
     public static final ModConfigSpec.BooleanValue FLOOR_IS_HELD_BLOCK = BUILDER.translation("minecrafttwists.configuration.twists.floor_is_held_block").define("floor_is_held_block", false);
     public static final ModConfigSpec.BooleanValue WALKING_ENCHANTS_ITEMS = BUILDER.translation("minecrafttwists.configuration.twists.walking_enchants_items").define("walking_enchants_items", false);
     public static final ModConfigSpec.BooleanValue PLACED_BLOCK_REPLACES_CHUNK = BUILDER.translation("minecrafttwists.configuration.twists.placed_block_replaces_chunk").define("placed_block_replaces_chunk", false);
-    public static final ModConfigSpec.BooleanValue STEP_ON_A_LETTER = BUILDER.translation("minecrafttwists.configuration.twists.step_on_a_letter").define("step_on_a_letter", false);
 
     static {
+        BUILDER.translation("minecrafttwists.configuration.twists.step_on_a_letter").push("step_on_a_letter");
+    }
+
+    public static final ModConfigSpec.BooleanValue STEP_ON_A_LETTER = BUILDER.translation("minecrafttwists.configuration.twists.step_on_a_letter.active").define("active", false);
+    public static final ModConfigSpec.IntValue STEP_ON_A_LETTER_WAIT = BUILDER.translation("minecrafttwists.configuration.twists.step_on_a_letter.wait").defineInRange("wait", 120, 1, 100000000);
+    public static final ModConfigSpec.IntValue STEP_ON_A_LETTER_COUNTDOWN = BUILDER.translation("minecrafttwists.configuration.twists.step_on_a_letter.countdown").defineInRange("countdown", 10, 1, 30);
+    public static final ModConfigSpec.IntValue STEP_ON_A_LETTER_REMOVE_LENGTH = BUILDER.translation("minecrafttwists.configuration.twists.step_on_a_letter.remove_length").defineInRange("remove_length", 20, 1, 60);
+
+    static {
+        BUILDER.pop();
         BUILDER.pop();
         BUILDER.translation("minecrafttwists.configuration.goal").push("goal");
     }

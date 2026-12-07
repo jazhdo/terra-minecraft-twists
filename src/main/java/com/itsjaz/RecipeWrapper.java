@@ -12,6 +12,7 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.PlacementInfo;
 import net.minecraft.world.item.crafting.RecipeSerializer;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 
 public class RecipeWrapper implements CraftingRecipe {
@@ -75,5 +76,10 @@ public class RecipeWrapper implements CraftingRecipe {
     @Override 
     public NonNullList<ItemStack> getRemainingItems(CraftingInput input) {
         return oldRecipe.getRemainingItems(input);
+    }
+
+    @Override
+    public RecipeType<CraftingRecipe> getType() {
+        return RecipeType.CRAFTING;
     }
 }
