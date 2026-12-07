@@ -39,7 +39,18 @@ public class Config {
     public static final ModConfigSpec.BooleanValue RANDOM_CHUNKS = BUILDER.translation("minecrafttwists.configuration.twists.random_chunks").define("random_chunks", false);
     public static final ModConfigSpec.BooleanValue SINGLE_CRAFTING_RECIPES = BUILDER.translation("minecrafttwists.configuration.twists.single_crafting_recipes").define("single_crafting_recipes", false);
     public static final ModConfigSpec.BooleanValue FLOOR_IS_HELD_BLOCK = BUILDER.translation("minecrafttwists.configuration.twists.floor_is_held_block").define("floor_is_held_block", false);
-    public static final ModConfigSpec.BooleanValue WALKING_ENCHANTS_ITEMS = BUILDER.translation("minecrafttwists.configuration.twists.walking_enchants_items").define("walking_enchants_items", false);
+
+    static {
+        BUILDER.translation("minecrafttwists.configuration.twists.walking_enchants_items").push("walking_enchants_items");
+    }
+
+    public static final ModConfigSpec.BooleanValue WALKING_ENCHANTS_ITEMS = BUILDER.translation("minecrafttwists.configuration.twists.walking_enchants_items.active").define("active", false);
+    public static final ModConfigSpec.IntValue WALKING_ENCHANTS_ITEMS_FREQUENCY = BUILDER.translation("minecrafttwists.configuration.twists.walking_enchants_items.frequency").defineInRange("frequency", 20, 1, 20);
+
+    static {
+        BUILDER.pop();
+    }
+
     public static final ModConfigSpec.BooleanValue PLACED_BLOCK_REPLACES_CHUNK = BUILDER.translation("minecrafttwists.configuration.twists.placed_block_replaces_chunk").define("placed_block_replaces_chunk", false);
 
     static {

@@ -23,11 +23,19 @@ Using a NeoForge starter MDK in Java 25 along with Gradle.
 4. Find the setting for MinecraftTwists
 5. Toggle on what twist you want to play
 6. Toggle what goal you want to play to
-7. Play or test or do whatever
+7. Play or test or do whatever (preferrably for reviews, beat the challenge (beating the dragon or getting diamonds, your choice))
+
+## What doesn't work
+
+- The single-use crafting recipes twist (It was hard to even try to implement so I have no idea what went wrong and can't fix it)
+
+## Images
+
+- Get them from the devlogs, also its kind of hard to display it in progress without actually playing because it's totally different (and I also don't have the time to record a playthrough because that would be long)
 
 ## How to build from source
 
-Run the command ```./gradlew build```
+Run the command ```./gradlew build``` (Run ```./gradlew clean``` beforehand if it was already built) (btw this command is for MacOS and linux, otherwise use gradlew.bat with the functions build and clean as needed)
 
 ## Credits
 

@@ -4,3 +4,6 @@ build/
 # Settings
 .vscode/
 .gradle/
+
+# Whatever this is (never noticed when it got in)
+.eclipse/

@@ -2,7 +2,6 @@ package com.itsjaz;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -43,12 +42,9 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
-import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
-import net.minecraft.world.item.crafting.RecipeInput;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeMap;
-import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -147,12 +143,6 @@ public class EventListener {
             player.setData(PLAYER_USED_RECIPES, usedRecipes);
         }
     }
-    // Debug function
-    // private static <T> String list2String(List<T> i, Function<T, String> stringify) {
-    //     String o = "";
-    //     for (T a : i) o += stringify.apply(a) + ", ";
-    //     return "{" + o.substring(0, o.length() - 2) + "}";
-    // }
 
     @SubscribeEvent
     public static void onPlayerEnteringSection(PlayerEvent.EnteringSection event) {
@@ -201,7 +191,7 @@ public class EventListener {
                     if (allPossibleBlockStates.contains(blockState)) player.level().setBlock(player.blockPosition().below(), blockState, Block.UPDATE_ALL);
                 }
             }
-            if (Config.WALKING_ENCHANTS_ITEMS.isTrue() && previousTickPlayerLocations.containsKey(player.getName().getString()) && !previousTickPlayerLocations.get(player.getName().getString()).equals(new XYZLocation(player))) {
+            if (Config.WALKING_ENCHANTS_ITEMS.isTrue() && previousTickPlayerLocations.containsKey(player.getName().getString()) && !previousTickPlayerLocations.get(player.getName().getString()).equals(new XYZLocation(player)) && Config.WALKING_ENCHANTS_ITEMS_FREQUENCY.get() >= player.tickCount) {
                 Inventory inv = player.getInventory();
                 List<Integer> slots = new ArrayList<>();
                 for (int i = 0; i < inv.getContainerSize(); i++) if (!inv.getItem(i).isEmpty()) slots.add(i);
